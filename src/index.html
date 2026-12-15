@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>回声台 · 年度满意度 2.0</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:24px;max-width:1120px;background:#f3f6f5;color:#163238;font:15px/1.65 system-ui,sans-serif}
+header,nav,.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header{justify-content:space-between}h1,h2,h3,p{margin:6px 0}h2{font-size:20px}h3{font-size:16px}
+section,details,article{background:white;border:1px solid #dce6e4;padding:20px;border-radius:16px;margin-top:16px;overflow:auto}
+small,aside{color:#536871}button,select,input{font:inherit;max-width:100%;padding:6px 10px;border-radius:8px;border:1px solid #c6d5d2;background:white;color:inherit}
+button{background:#106b61;color:white;cursor:pointer}summary{cursor:pointer;font-weight:bold}
+nav{margin-top:20px}#hero{background:#123d44;color:white;display:flex;gap:32px;flex-wrap:wrap}
+strong{font-size:28px;display:block}#hero span{color:#bbdfdb}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,335px),1fr));gap:16px}
+.metric{display:grid;grid-template-columns:1fr 2fr 48px;gap:10px;align-items:center;margin-top:18px;overflow-wrap:anywhere}
+.track{background:#eff3f3;border-radius:5px;}i{display:block;height:10px;border-radius:5px;background:#118578}
+svg{width:110px;height:42px;vertical-align:middle}table{width:100%;border-collapse:collapse;text-align:left}
+td,th{padding:8px;border-bottom:1px solid #e4ebea}b{color:#ab421b}
+#message{white-space:pre-wrap;max-height:160px;overflow:auto;color:#8a3914}#fields{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
+#fields input{display:block;width:145px}#actions p{border-left:3px solid #efab6c;padding:6px 14px;margin-top:12px;background:#fff8ee}
+</style>
+<link rel="stylesheet" href="/theme.css">
+<header><div class="row"><div class="mark" aria-hidden="true">∿</div><h1>回声台 <small>年度满意度</small></h1></div><span id="role"></span></header>
+<nav><label>调查年度 <input id="year" type="number" min="1900" max="2100" value="2026"></label>
+<select id="group" aria-label="组织范围"></select><aside id="years"></aside>
+<button id="download">↓ 导出年度报告</button></nav>
+<details><summary>数据工作区 · 模板与答卷</summary>
+<p>选择年度后上传 .xlsx，仅使用虚构数据。<span id="storage"></span></p>
+<div class="row"><input id="file" type="file" accept=".xlsx"><button id="preview">识别模板</button><button id="upload">导入答卷</button></div>
+<div id="editor" hidden><p id="tabs"></p>保留编号、分公司、本部、部门。其余为评分指标，跨年请统一名称，留空忽略。
+<div id="fields"></div><button id="confirm">确认此年度映射</button></div>
+<div id="history"></div>
+</details>
+<p id="message" role="status"></p>
+<main hidden>
+<section id="hero"></section>
+<div class="row shortcuts"><a href="#bars">01 指标透视</a><a href="#ranking">02 部门风险</a><a href="#actions">03 改善跟踪</a><a href="#audit">04 答卷明细</a></div>
+<div class="grid">
+<article><h2>当年得分</h2><aside>1–5 分，越高越好 · 四舍五入至两位</aside><div id="bars"></div></article>
+<article><h2>年度走势</h2><aside id="legend"></aside><table><tbody id="lines"></tbody></table></article>
+</div>
+<section id="ranking"><h2>部门风险排序</h2><aside>所选范围内 · 低分缺口与明显降幅之和，越高越需关注 · 点击组织下钻</aside><div id="rank"></div></section>
+<section><h2>改善跟踪 <small id="progress"></small></h2><aside id="threshold"></aside><div id="actions"></div></section>
+<details id="audit"><summary>授权范围内的答卷明细</summary><table id="records"></table></details>
+</main>
+<p id="empty" hidden>该年度还没有有效答卷，请切换年度或导入数据。</p>
+<script src="/board.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const label=path=>esc(path.join(' / ')||'全公司');
+let data, revision=0;
+async function api(action,body){
+  const res=await fetch(`/${action}/${$('year').value}`,{method:'POST',headers:{'X-Survey':'1'},body});
+  const value=await res.json();
+  if(!res.ok) throw Error(value);
+  return value;
+}
+function draw(){
+  const g=data.groups[Number($('group').value)];
+  if(!g)return;
+  renderInsights(g);
+  $('bars').innerHTML=g.items.map(x=>`<div class="metric">${esc(x.name)}<div class="track"><i style="width:${20*x.score}%"></i></div>${x.score}</div>`).join('');
+  const year=Number($('year').value);
+  $('legend').textContent=`${year-1}（${g.old} 份） → ${year}（${g.count} 份） · 右列为分差`;
+  $('lines').innerHTML=g.items.map(x=>{
+    const y=v=>46-8*v;
+    const color=x.change<0?'#ff9987':'#49e2c3';
+    const plot=x.prior===null?'无基线':`${x.prior}<svg viewBox="0 0 110 42" aria-label="年度折线">
+      <line x1="6" x2="104" y1="${y(x.prior)}" y2="${y(x.score)}" stroke="${color}" stroke-width="2"/>
+      <circle cx="6" cy="${y(x.prior)}" r="4" fill="${color}"/><circle cx="104" cy="${y(x.score)}" r="4" fill="${color}"/></svg>${x.score}`;
+    return `<tr><td>${esc(x.name)}</td><td>${plot}</td><td>${x.change>0?'+':''}${x.change??'—'}</td></tr>`;
+  }).join('');
+  $('records').innerHTML=data.details.filter(([,p])=>g.path.every((v,i)=>v===p[i])).map(([id,p,s])=>
+    `<tr><td>${esc(id)}</td><td>${label(p)}</td><td>${esc(Object.entries(s).map(([k,v])=>k+' '+v).join(' · '))}</td></tr>`).join('')||'此范围无可见明细';
+}
+async function refresh(keep=false){
+  const selected=keep && data?.groups[Number($('group').value)]?.path;
+  const current=++revision;
+  $('history').replaceChildren();
+  $('download').disabled=true;
+  $('editor').hidden=true;
+  $('message').textContent='';
+  $('group').replaceChildren();
+  document.querySelector('main').hidden=true;
+  $('empty').hidden=true;
+  const report=await api('report');
+  if(current!==revision)return;
+  data=report;
+  $('role').textContent=data.scope?'部门管理员 · '+data.scope.join('/'):'管理员 · 全公司';
+  $('preview').hidden=!!data.scope;
+  $('years').textContent='已配置年度：'+(data.years.join('、')||'无');
+  $('group').innerHTML=data.groups.map((g,i)=>`<option value="${i}">${label(g.path)}</option>`).join('');
+  if(selected)$('group').selectedIndex=Math.max(0,data.groups.findIndex(g=>JSON.stringify(g.path)===JSON.stringify(selected)));
+  renderBatches();
+  document.querySelector('main').hidden=!data.groups.length;
+  $('empty').hidden=!!data.groups.length;
+  draw();
+}
+function run(fn){
+  return async()=>{
+    try{await fn()}catch(e){$('message').textContent=e.message;$('message').scrollIntoView({block:'center'})}
+  };
+}
+function file(){
+  if(!$('file').files.length)throw Error('请先选择工作簿');
+  return $('file').files[0];
+}
+$('preview').onclick=run(async()=>{
+  $('editor').hidden=true;
+  const current=revision;
+  const info=await api('preview',file());
+  if(current!==revision)return;
+  $('tabs').textContent=info.tabs.join('、');
+  $('fields').innerHTML=Object.entries(info.mapping).map(([k,v])=>`<label>${esc(k)}<input name="${esc(k)}" value="${esc(v)}"></label>`).join('');
+  $('editor').hidden=false;
+  $('message').textContent='';
+});
+$('confirm').onclick=run(async()=>{
+  const rule=Object.fromEntries([...$('fields').querySelectorAll('input')].map(el=>[el.name,el.value]));
+  const msg=await api('confirm',JSON.stringify(rule));
+  await refresh();
+  $('message').textContent=msg;
+});
+$('upload').onclick=run(async()=>{
+  const r=await api('import',file());
+  await refresh();
+  $('message').textContent=[`新增 ${r.accepted} 份，隔离 ${r.issues.length} 份`,...r.issues].join('\n');
+});
+$('download').onclick=run(download);
+$('group').onchange=draw;
+$('year').onchange=run(refresh);
+$('file').onchange=()=>{$('editor').hidden=true};
+run(refresh)();
+</script>
+</html>
